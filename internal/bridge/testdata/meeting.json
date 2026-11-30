@@ -1,0 +1,103 @@
+{
+  "event": {
+    "id": "e0000000-0000-0000-0000-000000000001", "name": "GFPV Cup R3", "eventType": "Race",
+    "laps": 3, "pbLaps": 2, "raceLengthSeconds": 0,
+    "channels": [
+      { "id": "c0000000-0000-0000-0000-000000000001", "label": "R1", "band": "Raceband", "number": 1, "frequency": 5658 },
+      { "id": "c0000000-0000-0000-0000-000000000003", "label": "R3", "band": "Raceband", "number": 3, "frequency": 5732 },
+      { "id": "c0000000-0000-0000-0000-000000000006", "label": "R6", "band": "Raceband", "number": 6, "frequency": 5843 },
+      { "id": "c0000000-0000-0000-0000-000000000008", "label": "R8", "band": "Raceband", "number": 8, "frequency": 5917 }
+    ],
+    "pilotCount": 4
+  },
+  "pilots": [
+    { "id": "p0000000-0000-0000-0000-00000000000a", "name": "Alpha", "firstName": "Alice", "lastName": "Martin", "practicePilot": false, "externalId": 0 },
+    { "id": "p0000000-0000-0000-0000-00000000000b", "name": "Bravo", "firstName": "", "lastName": "", "practicePilot": false, "externalId": 0 },
+    { "id": "p0000000-0000-0000-0000-00000000000c", "name": "Charlie", "firstName": "Chris", "lastName": "", "practicePilot": false, "externalId": 0 },
+    { "id": "p0000000-0000-0000-0000-00000000000d", "name": "Delta", "firstName": "", "lastName": "", "practicePilot": true, "externalId": 0 }
+  ],
+  "rounds": [
+    { "id": "r0000000-0000-0000-0000-000000000002", "number": 1, "name": "", "eventType": "Race", "order": 2, "stage": null, "raceCount": 2, "externalId": 0 },
+    { "id": "r0000000-0000-0000-0000-000000000001", "number": 1, "name": "", "eventType": "TimeTrial", "order": 1, "stage": null, "raceCount": 1, "externalId": 0 },
+    { "id": "r0000000-0000-0000-0000-000000000003", "number": 2, "name": "Final", "eventType": "Race", "order": 3, "stage": "Finals", "raceCount": 1, "externalId": 0 },
+    { "id": "r0000000-0000-0000-0000-000000000004", "number": 3, "name": "", "eventType": "Race", "order": 4, "stage": null, "raceCount": 0, "externalId": 0 }
+  ],
+  "races": [
+    {
+      "id": "a0000000-0000-0000-0000-000000000001", "roundId": "r0000000-0000-0000-0000-000000000001",
+      "roundNumber": 1, "raceNumber": 1, "name": "Time Trial 1-1", "eventType": "TimeTrial", "state": "finished",
+      "isCurrent": false, "start": "2026-11-29T10:00:00.000+01:00", "end": "2026-11-29T10:02:00.000+01:00",
+      "targetLaps": 0, "bracket": "None", "externalId": 0,
+      "pilots": [
+        { "pilotId": "p0000000-0000-0000-0000-00000000000a", "name": "Alpha", "channel": { "id": "c0000000-0000-0000-0000-000000000003", "label": "R3", "band": "Raceband", "number": 3, "frequency": 5732 } },
+        { "pilotId": "p0000000-0000-0000-0000-00000000000b", "name": "Bravo", "channel": { "id": "c0000000-0000-0000-0000-000000000001", "label": "R1", "band": "Raceband", "number": 1, "frequency": 5658 } },
+        { "pilotId": "p0000000-0000-0000-0000-00000000000d", "name": "Delta", "channel": { "id": "c0000000-0000-0000-0000-000000000006", "label": "R6", "band": "Raceband", "number": 6, "frequency": 5843 } }
+      ],
+      "laps": [
+        { "id": "l1", "detectionId": "d1", "pilotId": "p0000000-0000-0000-0000-00000000000a", "number": 0, "valid": true, "lengthSeconds": 3.1, "raceTimeSeconds": 3.1 },
+        { "id": "l2", "detectionId": "d2", "pilotId": "p0000000-0000-0000-0000-00000000000a", "number": 1, "valid": true, "lengthSeconds": 20.5, "raceTimeSeconds": 23.6 },
+        { "id": "l3", "detectionId": "d3", "pilotId": "p0000000-0000-0000-0000-00000000000a", "number": 2, "valid": false, "lengthSeconds": 1.2, "raceTimeSeconds": 24.8 },
+        { "id": "l4", "detectionId": "d4", "pilotId": "p0000000-0000-0000-0000-00000000000a", "number": 2, "valid": true, "lengthSeconds": 19.25, "raceTimeSeconds": 42.85 },
+        { "id": "l5", "detectionId": "d5", "pilotId": "p0000000-0000-0000-0000-00000000000a", "number": 3, "valid": true, "lengthSeconds": 21.0, "raceTimeSeconds": 63.85 },
+        { "id": "l6", "detectionId": "d6", "pilotId": "p0000000-0000-0000-0000-00000000000b", "number": 0, "valid": true, "lengthSeconds": 2.9, "raceTimeSeconds": 2.9 },
+        { "id": "l7", "detectionId": "d7", "pilotId": "p0000000-0000-0000-0000-00000000000b", "number": 1, "valid": true, "lengthSeconds": 18.0, "raceTimeSeconds": 20.9 },
+        { "id": "l8", "detectionId": "d8", "pilotId": "p0000000-0000-0000-0000-00000000000b", "number": 2, "valid": true, "lengthSeconds": 19.0, "raceTimeSeconds": 39.9 },
+        { "id": "l9", "detectionId": "d9", "pilotId": "p0000000-0000-0000-0000-00000000000d", "number": 1, "valid": true, "lengthSeconds": 10.0, "raceTimeSeconds": 13.0 },
+        { "id": "l10", "detectionId": "d10", "pilotId": "p0000000-0000-0000-0000-00000000000d", "number": 2, "valid": true, "lengthSeconds": 10.0, "raceTimeSeconds": 23.0 }
+      ],
+      "results": [
+        { "pilotId": "p0000000-0000-0000-0000-00000000000b", "name": "Bravo", "position": 1, "points": 0, "lapsFinished": 2, "timeSeconds": 39.9, "dnf": false },
+        { "pilotId": "p0000000-0000-0000-0000-00000000000a", "name": "Alpha", "position": 2, "points": 0, "lapsFinished": 3, "timeSeconds": 63.85, "dnf": false },
+        { "pilotId": "p0000000-0000-0000-0000-00000000000d", "name": "Delta", "position": 3, "points": 0, "lapsFinished": 2, "timeSeconds": 23.0, "dnf": false }
+      ]
+    },
+    {
+      "id": "a0000000-0000-0000-0000-000000000002", "roundId": "r0000000-0000-0000-0000-000000000002",
+      "roundNumber": 1, "raceNumber": 1, "name": "Race 1-1", "eventType": "Race", "state": "finished",
+      "isCurrent": false, "start": "2026-11-29T10:10:00.000+01:00", "end": "2026-11-29T10:11:30.000+01:00",
+      "targetLaps": 3, "bracket": "None", "externalId": 0,
+      "pilots": [
+        { "pilotId": "p0000000-0000-0000-0000-00000000000a", "name": "Alpha", "channel": { "id": "c0000000-0000-0000-0000-000000000001", "label": "R1", "band": "Raceband", "number": 1, "frequency": 5658 } },
+        { "pilotId": "p0000000-0000-0000-0000-00000000000c", "name": "Charlie", "channel": { "id": "c0000000-0000-0000-0000-000000000008", "label": "R8", "band": "Raceband", "number": 8, "frequency": 5917 } },
+        { "pilotId": "p0000000-0000-0000-0000-0000000000ee", "name": "Echo (removed)", "channel": null }
+      ],
+      "laps": [
+        { "id": "m1", "detectionId": "e1", "pilotId": "p0000000-0000-0000-0000-00000000000a", "number": 0, "valid": true, "lengthSeconds": 2.0, "raceTimeSeconds": 2.0 },
+        { "id": "m2", "detectionId": "e2", "pilotId": "p0000000-0000-0000-0000-00000000000a", "number": 1, "valid": true, "lengthSeconds": 21.0, "raceTimeSeconds": 23.0 },
+        { "id": "m3", "detectionId": "e3", "pilotId": "p0000000-0000-0000-0000-00000000000c", "number": 0, "valid": true, "lengthSeconds": 2.5, "raceTimeSeconds": 2.5 },
+        { "id": "m4", "detectionId": "e4", "pilotId": "p0000000-0000-0000-0000-00000000000c", "number": 1, "valid": true, "lengthSeconds": 22.0, "raceTimeSeconds": 24.5 }
+      ],
+      "results": [
+        { "pilotId": "p0000000-0000-0000-0000-00000000000a", "name": "Alpha", "position": 1, "points": 10, "lapsFinished": 1, "timeSeconds": 23.0, "dnf": false },
+        { "pilotId": "p0000000-0000-0000-0000-00000000000c", "name": "Charlie", "position": 2, "points": 8, "lapsFinished": 1, "timeSeconds": 24.5, "dnf": false },
+        { "pilotId": "p0000000-0000-0000-0000-0000000000ee", "name": "Echo (removed)", "position": 3, "points": 0, "lapsFinished": 0, "timeSeconds": 0, "dnf": true }
+      ]
+    },
+    {
+      "id": "a0000000-0000-0000-0000-000000000003", "roundId": "r0000000-0000-0000-0000-000000000002",
+      "roundNumber": 1, "raceNumber": 2, "name": "Race 1-2", "eventType": "Race", "state": "running",
+      "isCurrent": true, "start": "2026-11-29T10:15:00.000+01:00", "end": null,
+      "targetLaps": 3, "bracket": "None", "externalId": 0,
+      "pilots": [
+        { "pilotId": "p0000000-0000-0000-0000-00000000000b", "name": "Bravo", "channel": { "id": "c0000000-0000-0000-0000-000000000001", "label": "R1", "band": "Raceband", "number": 1, "frequency": 5658 } },
+        { "pilotId": "p0000000-0000-0000-0000-00000000000d", "name": "Delta", "channel": { "id": "c0000000-0000-0000-0000-000000000001", "label": "R1", "band": "Raceband", "number": 1, "frequency": 5658 } }
+      ],
+      "laps": [],
+      "results": []
+    },
+    {
+      "id": "a0000000-0000-0000-0000-000000000004", "roundId": "r0000000-0000-0000-0000-000000000003",
+      "roundNumber": 2, "raceNumber": 1, "name": "Race 2-1", "eventType": "Race", "state": "pending",
+      "isCurrent": false, "start": null, "end": null,
+      "targetLaps": 3, "bracket": "Winners", "externalId": 0,
+      "pilots": [
+        { "pilotId": "p0000000-0000-0000-0000-00000000000a", "name": "Alpha", "channel": { "id": "c0000000-0000-0000-0000-000000000003", "label": "R3", "band": "Raceband", "number": 3, "frequency": 5732 } },
+        { "pilotId": "p0000000-0000-0000-0000-00000000000c", "name": "Charlie", "channel": { "id": "c0000000-0000-0000-0000-000000000006", "label": "R6", "band": "Raceband", "number": 6, "frequency": 5843 } }
+      ],
+      "laps": [],
+      "results": []
+    }
+  ],
+  "currentRaceId": "a0000000-0000-0000-0000-000000000003",
+  "raceControl": { "state": "running", "canStart": false, "raceControlEnabled": false, "elapsedSeconds": 12.3, "currentRace": null, "nextRace": null }
+}
