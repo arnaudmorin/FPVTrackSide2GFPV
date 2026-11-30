@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync/atomic"
 	"time"
 
 	"fpvt2gfpv/internal/fpvt"
@@ -17,24 +18,50 @@ import (
 // would be published changes. FPVTrackside is only read, never told anything.
 type Runner struct {
 	FPVT     *fpvt.Client
-	GFPV     *gfpv.Client // nil in dry-run
+	GFPV     *gfpv.Client
 	IDs      *IDs
 	Options  Options
 	Interval time.Duration
-	Rebind   bool
 	Log      *log.Logger
 	Now      func() time.Time
 
-	// DryRun, when set, receives each snapshot instead of it being pushed.
-	DryRun func(*gfpv.Snapshot) error
+	// OnStep, when set, is told the outcome of every poll (from the Run goroutine).
+	OnStep func(StepInfo)
+
+	rebind atomic.Bool
 
 	lastSent    [32]byte // hash of the last snapshot the server took (or refused for good)
+	sentErr     error    // why the server refused lastSent, nil if it took it
 	lastSeen    [32]byte // hash of the last snapshot built, to stamp live.updated_at on change
 	updatedAt   int64
 	blockedTill time.Time
+	blockedErr  error
 	backoff     time.Duration
 	lastProblem string
 }
+
+// StepInfo is what one poll did.
+type StepInfo struct {
+	Time      time.Time
+	Event     string         // FPVTrackside event name, "" if it couldn't be read
+	Snapshot  *gfpv.Snapshot // what is (or would be) published, nil if FPVTrackside couldn't be read
+	Published bool           // a snapshot was pushed and taken by this step
+	Revision  int64          // the server's revision after the push
+	Err       error          // a *StepError
+}
+
+// StepError says which side a problem is on.
+type StepError struct {
+	Source string // fpvt | bind | gfpv | state
+	Err    error
+}
+
+func (e *StepError) Error() string { return e.Err.Error() }
+func (e *StepError) Unwrap() error { return e.Err }
+
+// RequestRebind lets the next poll publish the FPVTrackside event that is open now,
+// even if this race day was publishing another one.
+func (r *Runner) RequestRebind() { r.rebind.Store(true) }
 
 // Run polls until ctx is cancelled.
 func (r *Runner) Run(ctx context.Context) error {
@@ -64,25 +91,45 @@ func (r *Runner) Run(ctx context.Context) error {
 
 // Step does one poll: read the meeting, and push it if it changed.
 func (r *Runner) Step(ctx context.Context) error {
+	info := r.step(ctx)
+	if r.OnStep != nil && ctx.Err() == nil {
+		r.OnStep(info)
+	}
+	if info.Err != nil {
+		return info.Err
+	}
+	return nil
+}
+
+func (r *Runner) step(ctx context.Context) (info StepInfo) {
+	info.Time = r.now()
+	fail := func(source string, err error) StepInfo {
+		info.Err = &StepError{Source: source, Err: err}
+		return info
+	}
+
 	m, err := r.FPVT.Meeting(ctx)
 	if err != nil {
-		return fmt.Errorf("reading FPVTrackside: %w", err)
+		return fail("fpvt", fmt.Errorf("reading FPVTrackside: %w", err))
 	}
-	if err := r.IDs.Bind(m.Event.ID, m.Event.Name, r.Rebind); err != nil {
-		return err
+	info.Event = m.Event.Name
+	rebind := r.rebind.Load()
+	if err := r.IDs.Bind(m.Event.ID, m.Event.Name, rebind); err != nil {
+		return fail("bind", err)
+	}
+	if rebind {
+		r.rebind.Store(false)
+		r.lastSent = [32]byte{} // publish the new event right away
 	}
 	snap := Convert(m, r.IDs, r.Options)
+	info.Snapshot = snap
 	if err := r.IDs.Save(); err != nil {
-		return fmt.Errorf("saving ids: %w", err)
+		return fail("state", fmt.Errorf("saving ids: %w", err))
 	}
 
 	h, err := hash(snap)
 	if err != nil {
-		return err
-	}
-	if h == r.lastSent {
-		r.ok()
-		return nil
+		return fail("state", err)
 	}
 	if h != r.lastSeen {
 		r.lastSeen = h
@@ -91,32 +138,37 @@ func (r *Runner) Step(ctx context.Context) error {
 	ts := r.updatedAt
 	snap.Live.UpdatedAt = &ts
 
-	if r.DryRun != nil {
-		r.lastSent = h
-		return r.DryRun(snap)
+	if h == r.lastSent {
+		if r.sentErr != nil {
+			return fail("gfpv", r.sentErr)
+		}
+		r.ok()
+		return info
 	}
 	if r.now().Before(r.blockedTill) {
-		return nil // already reported; wait before asking again
+		return fail("gfpv", r.blockedErr) // already reported; wait before asking again
 	}
 	rev, err := r.GFPV.PushSnapshot(ctx, snap)
 	var ge *gfpv.Error
 	switch {
 	case err == nil:
-		r.lastSent = h
+		r.lastSent, r.sentErr = h, nil
 		r.ok()
+		info.Published, info.Revision = true, rev
 		r.Log.Printf("published %q: %d pilots, %d heats, %d races (revision %d)",
 			m.Event.Name, len(snap.Pilots), len(snap.Heats), len(snap.Races), rev)
-		return nil
+		return info
 	case errors.As(err, &ge) && ge.Blocking():
 		// Fixed in the GFPV admin (token, event, unlock): try again in a minute.
 		r.blockedTill = r.now().Add(time.Minute)
-		return fmt.Errorf("%w (retrying every minute)", err)
+		r.blockedErr = fmt.Errorf("%w (retrying every minute)", err)
+		return fail("gfpv", r.blockedErr)
 	case errors.As(err, &ge) && ge.Rejected():
 		// Don't resend the same content; a change in FPVTrackside will try again.
-		r.lastSent = h
-		return err
+		r.lastSent, r.sentErr = h, err
+		return fail("gfpv", err)
 	}
-	return err
+	return fail("gfpv", err)
 }
 
 func (r *Runner) now() time.Time {

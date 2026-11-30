@@ -162,6 +162,30 @@ func (c *Client) Health(ctx context.Context) error {
 	return nil
 }
 
+// EventInfo is the public description of a race day.
+type EventInfo struct {
+	Slug   string  `json:"slug"`
+	Name   string  `json:"name"`
+	Date   *string `json:"date"`
+	Status string  `json:"status"` // live | locked | archived
+}
+
+// EventInfo reads the race day's public page data (no token needed).
+func (c *Client) EventInfo(ctx context.Context) (*EventInfo, error) {
+	var body struct {
+		Event EventInfo `json:"event"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v2/events/"+url.PathEscape(c.Event), nil, &body); err != nil {
+		return nil, err
+	}
+	return &body.Event, nil
+}
+
+// PublicURL is the page pilots open.
+func (c *Client) PublicURL() string {
+	return c.BaseURL + "/e/" + url.PathEscape(c.Event)
+}
+
 // PushSnapshot replaces the whole event state on the server and returns the new revision.
 func (c *Client) PushSnapshot(ctx context.Context, s *Snapshot) (int64, error) {
 	var body struct {

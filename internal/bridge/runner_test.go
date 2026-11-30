@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -206,10 +207,48 @@ func TestRunnerRefusesOtherEvent(t *testing.T) {
 	}
 	f.edit(func(m *fpvt.Meeting) { m.Event.ID, m.Event.Name = "e-other", "Practice night" })
 	err := r.Step(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "-rebind") {
+	var be *BindError
+	if !errors.As(err, &be) || be.Open != "Practice night" || be.Bound != "GFPV Cup R3" {
 		t.Fatalf("err: %v", err)
 	}
 	if g.count() != 1 {
 		t.Error("another event must not be pushed")
+	}
+
+	r.RequestRebind()
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if g.count() != 2 || r.IDs.FPVTEventName != "Practice night" {
+		t.Errorf("rebind: %d pushes, bound to %q", g.count(), r.IDs.FPVTEventName)
+	}
+}
+
+func TestRunnerReportsSteps(t *testing.T) {
+	r, f, _, _, _ := setup(t)
+	var got []StepInfo
+	r.OnStep = func(i StepInfo) { got = append(got, i) }
+	r.Step(context.Background())
+	r.Step(context.Background())
+	f.down = true
+	r.Step(context.Background())
+	if len(got) != 3 || !got[0].Published || got[0].Revision != 7 || got[0].Event != "GFPV Cup R3" || got[0].Snapshot == nil {
+		t.Fatalf("first step: %+v", got)
+	}
+	if got[1].Published || got[1].Err != nil || got[1].Snapshot == nil {
+		t.Errorf("unchanged step: %+v", got[1])
+	}
+	var se *StepError
+	if !errors.As(got[2].Err, &se) || se.Source != "fpvt" {
+		t.Errorf("fpvt down step: %+v", got[2])
+	}
+}
+
+func TestRunnerKeepsReportingRefusal(t *testing.T) {
+	r, _, g, _, _ := setup(t)
+	g.status = 422
+	r.Step(context.Background())
+	if err := r.Step(context.Background()); err == nil {
+		t.Error("a refused snapshot must stay reported until the content changes")
 	}
 }

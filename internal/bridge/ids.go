@@ -5,8 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 )
+
+// BindError: FPVTrackside has another event open than the one this race day publishes.
+type BindError struct {
+	Open  string // event open in FPVTrackside
+	Bound string // event this race day publishes
+}
+
+func (e *BindError) Error() string {
+	return fmt.Sprintf("FPVTrackside has event %q open, but this GFPV race day publishes %q: "+
+		"open that event again in FPVTrackside, or choose to publish %q instead (it replaces what is online)",
+		e.Open, e.Bound, e.Open)
+}
 
 // IDs gives FPVTrackside objects (GUIDs) the stable integer ids GFPV Link wants.
 // Numbers are handed out in order of first sight and kept in a small JSON file,
@@ -74,9 +85,7 @@ func (s *IDs) Bind(eventID, eventName string, rebind bool) error {
 		return nil
 	}
 	if s.FPVTEventID != "" && !rebind {
-		return fmt.Errorf("FPVTrackside has event %q open, but %s publishes event %q to this GFPV race day; "+
-			"open that event again, or start with -rebind to publish %q instead (it replaces what is online)",
-			eventName, filepath.Base(s.path), s.FPVTEventName, eventName)
+		return &BindError{Open: eventName, Bound: s.FPVTEventName}
 	}
 	s.FPVTEventID, s.FPVTEventName = eventID, eventName
 	s.Kinds = map[string]map[string]int64{}
