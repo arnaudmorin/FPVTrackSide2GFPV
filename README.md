@@ -6,7 +6,7 @@
 
 **FPVTrackside laptop**: tick *Settings › Web › Auto start HTTP Server* and restart. If other computers can't reach port 8080, run once in an admin prompt `netsh http add urlacl url=http://+:8080/ user=Everyone` and allow port 8080 in the firewall.
 
-**Bridge laptop**: start `fpvt2gfpv` (double-click on Windows). In the page it opens (http://localhost:8099), enter the FPVTrackside address, the GFPV Link event ID and push token, then **Start publishing**.
+**Bridge laptop**: download `fpvt2gfpv` for your system from the [releases](../../releases), start it (double-click on Windows). In the page it opens (http://localhost:8099), enter the FPVTrackside address, the GFPV Link event ID and push token, then **Start publishing**.
 
 ## What gets published
 
@@ -21,3 +21,5 @@ make sim        # simulated FPVTrackside on :8080 (SPEED=10 for faster)
 make check      # format, vet, test
 make release    # binaries in dist/
 ```
+
+Every push to `main` is built and published as release `v<major>.<minor>.<build>` by `.github/workflows/release.yml`; bump the version in `main.go` to start a new series.

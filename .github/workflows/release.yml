@@ -1,0 +1,58 @@
+# Every push to main: test, build for Windows, Linux and macOS, and publish
+# a GitHub release v<major>.<minor>.<run number> (major.minor from main.go).
+# Pull requests are only tested.
+name: release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check
+        run: make check
+
+      - name: Version
+        id: version
+        run: |
+          base=$(sed -n 's/^var version = "\([0-9]*\.[0-9]*\)\..*/\1/p' main.go)
+          test -n "$base"
+          echo "version=$base.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: make release VERSION=${{ steps.version.outputs.version }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fpvt2gfpv-${{ steps.version.outputs.version }}
+          path: dist/*
+
+      - name: Release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "fpvt2gfpv $VERSION" \
+            --generate-notes
