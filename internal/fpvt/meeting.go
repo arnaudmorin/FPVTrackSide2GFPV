@@ -21,6 +21,9 @@ type Meeting struct {
 	Races         []Race       `json:"races"` // running order
 	CurrentRaceID *string      `json:"currentRaceId"`
 	RaceControl   *RaceControl `json:"raceControl"`
+
+	// Stages are read separately (GET /stages, see stages.go), not part of /meeting.
+	Stages []Stage `json:"-"`
 }
 
 type Event struct {
@@ -66,6 +69,7 @@ type Race struct {
 	EventType   string      `json:"eventType"`
 	State       string      `json:"state"` // pending | running | finished
 	Start       *time.Time  `json:"start"`
+	TargetLaps  int         `json:"targetLaps"` // laps to finish (meaningful for Race types)
 	Bracket     string      `json:"bracket"`
 	Pilots      []RacePilot `json:"pilots"`
 	Laps        []Lap       `json:"laps"`
@@ -112,36 +116,53 @@ func NewClient(baseURL string) *Client {
 
 // Meeting reads the whole open event: pilots, rounds, races with laps and results.
 func (c *Client) Meeting(ctx context.Context) (*Meeting, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/v1/meeting", nil)
-	if err != nil {
+	var m Meeting
+	if err := c.get(ctx, "/api/v1/meeting", &m); err != nil {
 		return nil, err
+	}
+	if m.Event.ID == "" {
+		return nil, fmt.Errorf("FPVTrackside has no event open")
+	}
+	return &m, nil
+}
+
+// StatusError is an answer other than 200.
+type StatusError struct {
+	Status int
+	Msg    string
+}
+
+func (e *StatusError) Error() string {
+	if e.Msg != "" {
+		return fmt.Sprintf("FPVTrackside answered %d: %s", e.Status, e.Msg)
+	}
+	return fmt.Sprintf("FPVTrackside answered %d", e.Status)
+}
+
+func (c *Client) get(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
+	if err != nil {
+		return err
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if resp.StatusCode != http.StatusOK {
 		var e struct {
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(body, &e)
-		if e.Error != "" {
-			return nil, fmt.Errorf("FPVTrackside answered %d: %s", resp.StatusCode, e.Error)
-		}
-		return nil, fmt.Errorf("FPVTrackside answered %d", resp.StatusCode)
+		return &StatusError{Status: resp.StatusCode, Msg: e.Error}
 	}
-	var m Meeting
-	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, fmt.Errorf("unexpected answer from FPVTrackside: %w", err)
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("unexpected answer from FPVTrackside: %w", err)
 	}
-	if m.Event.ID == "" {
-		return nil, fmt.Errorf("FPVTrackside has no event open")
-	}
-	return &m, nil
+	return nil
 }

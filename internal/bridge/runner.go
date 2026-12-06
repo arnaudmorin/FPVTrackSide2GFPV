@@ -14,26 +14,34 @@ import (
 	"fpvt2gfpv/internal/gfpv"
 )
 
-// Runner polls FPVTrackside and pushes a snapshot to GFPV Link whenever what
-// would be published changes. FPVTrackside is only read, never told anything.
+// Runner polls FPVTrackside and pushes to GFPV Link whenever what would be
+// published changes: a snapshot, or only the live state when nothing else moved
+// (laps of the race being flown). FPVTrackside is only read, never told anything.
 type Runner struct {
 	FPVT     *fpvt.Client
 	GFPV     *gfpv.Client
 	IDs      *IDs
 	Options  Options
 	Interval time.Duration
-	Log      *log.Logger
-	Now      func() time.Time
+	// RaceInterval is the poll interval while a race is starting or running
+	// (0 = Interval), so laps show up quickly.
+	RaceInterval time.Duration
+	Log          *log.Logger
+	Now          func() time.Time
 
 	// OnStep, when set, is told the outcome of every poll (from the Run goroutine).
 	OnStep func(StepInfo)
 
 	rebind atomic.Bool
 
-	lastSent    [32]byte // hash of the last snapshot the server took (or refused for good)
-	sentErr     error    // why the server refused lastSent, nil if it took it
-	lastSeen    [32]byte // hash of the last snapshot built, to stamp live.updated_at on change
+	lastSent    hashes // what the server took (or refused for good)
+	sentErr     error  // why the server refused lastSent, nil if it took it
+	lastSeen    hashes // the last snapshot built, to stamp live.updated_at on change
 	updatedAt   int64
+	racing      bool // the last snapshot had a race starting or running
+	stages      []fpvt.Stage
+	stageRaces  int  // races in the meeting when the stages were read
+	noStages    bool // FPVTrackside has no stages API: don't ask again
 	blockedTill time.Time
 	blockedErr  error
 	backoff     time.Duration
@@ -45,7 +53,7 @@ type StepInfo struct {
 	Time      time.Time
 	Event     string         // FPVTrackside event name, "" if it couldn't be read
 	Snapshot  *gfpv.Snapshot // what is (or would be) published, nil if FPVTrackside couldn't be read
-	Published bool           // a snapshot was pushed and taken by this step
+	Published bool           // a snapshot (or a live-only delta) was pushed and taken by this step
 	Revision  int64          // the server's revision after the push
 	Err       error          // a *StepError
 }
@@ -66,7 +74,6 @@ func (r *Runner) RequestRebind() { r.rebind.Store(true) }
 // Run polls until ctx is cancelled.
 func (r *Runner) Run(ctx context.Context) error {
 	for {
-		wait := r.Interval
 		if err := r.Step(ctx); err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -76,10 +83,16 @@ func (r *Runner) Run(ctx context.Context) error {
 			if errors.As(err, &ge) && !ge.Blocking() && !ge.Rejected() {
 				// network or server error: retry, backing off up to a minute
 				r.backoff = min(max(2*r.backoff, r.Interval), time.Minute)
-				wait = r.backoff
 			}
 		} else {
 			r.backoff = 0
+		}
+		wait := r.Interval
+		if r.racing && r.RaceInterval > 0 && r.RaceInterval < wait {
+			wait = r.RaceInterval
+		}
+		if r.backoff > 0 {
+			wait = r.backoff
 		}
 		select {
 		case <-ctx.Done():
@@ -101,6 +114,29 @@ func (r *Runner) Step(ctx context.Context) error {
 	return nil
 }
 
+// readStages reads the Seeder's elimination stages. They only change between races, so
+// during a race the last ones are reused, unless races were added: a stage race just
+// sent must be matched to its projected heat before the new race gets an id of its own.
+// A failure keeps the last ones: brackets are a bonus, the heats and laps still go out.
+func (r *Runner) readStages(ctx context.Context, m *fpvt.Meeting) []fpvt.Stage {
+	if r.noStages || (r.racing && r.stages != nil && len(m.Races) == r.stageRaces) {
+		return r.stages
+	}
+	st, err := r.FPVT.Stages(ctx)
+	switch {
+	case errors.Is(err, fpvt.ErrNoStages):
+		r.noStages = true
+		r.stages = nil
+	case err != nil:
+		if r.Log != nil {
+			r.Log.Printf("reading FPVTrackside stages: %v", err)
+		}
+	default:
+		r.stages, r.stageRaces = st, len(m.Races)
+	}
+	return r.stages
+}
+
 func (r *Runner) step(ctx context.Context) (info StepInfo) {
 	info.Time = r.now()
 	fail := func(source string, err error) StepInfo {
@@ -119,15 +155,18 @@ func (r *Runner) step(ctx context.Context) (info StepInfo) {
 	}
 	if rebind {
 		r.rebind.Store(false)
-		r.lastSent = [32]byte{} // publish the new event right away
+		r.lastSent = hashes{} // publish the new event right away
+		r.noStages = false
 	}
+	m.Stages = r.readStages(ctx, m)
 	snap := Convert(m, r.IDs, r.Options)
 	info.Snapshot = snap
+	r.racing = snap.Live.State == "staging" || snap.Live.State == "racing"
 	if err := r.IDs.Save(); err != nil {
 		return fail("state", fmt.Errorf("saving ids: %w", err))
 	}
 
-	h, err := hash(snap)
+	h, err := hashSnapshot(snap)
 	if err != nil {
 		return fail("state", err)
 	}
@@ -148,15 +187,23 @@ func (r *Runner) step(ctx context.Context) (info StepInfo) {
 	if r.now().Before(r.blockedTill) {
 		return fail("gfpv", r.blockedErr) // already reported; wait before asking again
 	}
-	rev, err := r.GFPV.PushSnapshot(ctx, snap)
+	var rev int64
+	liveOnly := h.content == r.lastSent.content && r.sentErr == nil && r.lastSent != (hashes{})
+	if liveOnly {
+		rev, err = r.GFPV.PushLive(ctx, &gfpv.LiveDelta{Protocol: gfpv.Protocol, PluginVersion: snap.PluginVersion, Live: snap.Live})
+	} else {
+		rev, err = r.GFPV.PushSnapshot(ctx, snap)
+	}
 	var ge *gfpv.Error
 	switch {
 	case err == nil:
 		r.lastSent, r.sentErr = h, nil
 		r.ok()
 		info.Published, info.Revision = true, rev
-		r.Log.Printf("published %q: %d pilots, %d heats, %d races (revision %d)",
-			m.Event.Name, len(snap.Pilots), len(snap.Heats), len(snap.Races), rev)
+		if !liveOnly {
+			r.Log.Printf("published %q: %d pilots, %d heats, %d races (revision %d)",
+				m.Event.Name, len(snap.Pilots), len(snap.Heats), len(snap.Races), rev)
+		}
 		return info
 	case errors.As(err, &ge) && ge.Blocking():
 		// Fixed in the GFPV admin (token, event, unlock): try again in a minute.
@@ -193,14 +240,23 @@ func (r *Runner) ok() {
 	}
 }
 
-// hash of the snapshot as it would be published, without the time stamp.
-func hash(s *gfpv.Snapshot) ([32]byte, error) {
-	saved := s.Live.UpdatedAt
-	s.Live.UpdatedAt = nil
-	b, err := json.Marshal(s)
-	s.Live.UpdatedAt = saved
+// hashes of a snapshot as it would be published, without the time stamp:
+// everything but live, and live, so a change in live alone can go as a small delta.
+type hashes struct{ content, live [32]byte }
+
+func hashSnapshot(s *gfpv.Snapshot) (hashes, error) {
+	live := s.Live
+	live.UpdatedAt = nil
+	lb, err := json.Marshal(live)
 	if err != nil {
-		return [32]byte{}, err
+		return hashes{}, err
 	}
-	return sha256.Sum256(b), nil
+	saved := s.Live
+	s.Live = gfpv.Live{}
+	cb, err := json.Marshal(s)
+	s.Live = saved
+	if err != nil {
+		return hashes{}, err
+	}
+	return hashes{content: sha256.Sum256(cb), live: sha256.Sum256(lb)}, nil
 }

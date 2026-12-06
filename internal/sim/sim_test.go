@@ -9,6 +9,7 @@ import (
 
 	"fpvt2gfpv/internal/bridge"
 	"fpvt2gfpv/internal/fpvt"
+	"fpvt2gfpv/internal/gfpv"
 )
 
 type clock struct{ t time.Time }
@@ -79,9 +80,23 @@ func TestRaceDayRunsThrough(t *testing.T) {
 	if len(m.Rounds) != 4 || m.Rounds[3].Stage != "Finals" {
 		t.Fatalf("finals round: %+v", m.Rounds)
 	}
-	final := m.Races[len(m.Races)-1]
-	if final.Bracket != "Winners" || len(final.Pilots) != 4 || final.State != "finished" {
-		t.Errorf("final: %s %d pilots %s", final.Bracket, len(final.Pilots), final.State)
+	// 10 pilots: the top 8 fly a stage, two semis then the losers race and the final.
+	if len(m.Races) != 9+4 {
+		t.Fatalf("races: %d", len(m.Races))
+	}
+	final, losers := m.Races[len(m.Races)-1], m.Races[len(m.Races)-2]
+	if final.Bracket != "Winners" || len(final.Pilots) != 4 || final.State != "finished" || losers.Bracket != "Losers" {
+		t.Errorf("final: %s %d pilots %s, losers %s", final.Bracket, len(final.Pilots), final.State, losers.Bracket)
+	}
+	sts := s.Stages()
+	if len(sts) != 1 || !sts[0].IsComplete || sts[0].Champion == nil || *sts[0].Champion != final.Results[0].Name ||
+		len(sts[0].Standings) != 8 || sts[0].Standings[0].PilotID != final.Results[0].PilotID || len(sts[0].Diagrams[0].Edges) != 4 {
+		t.Errorf("stage: %+v", sts)
+	}
+	for _, sr := range sts[0].Races {
+		if sr.State != "finished" || sr.FpvRaceID == nil || len(sr.Pilots) != 4 {
+			t.Errorf("stage race %s: %s %d pilots", sr.ID, sr.State, len(sr.Pilots))
+		}
 	}
 	for _, r := range m.Races {
 		if r.State != "finished" || len(r.Results) != len(r.Pilots) {
@@ -131,16 +146,22 @@ func TestBridgeReadsSimulator(t *testing.T) {
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 	ids, _ := bridge.LoadIDs(t.TempDir() + "/ids.json")
-	for step := 0; step < 120; step++ {
+	cl := fpvt.NewClient(srv.URL)
+	sawProjected := false
+	var snap *gfpv.Snapshot
+	for step := 0; step < 240; step++ {
 		c.add(15 * time.Second)
-		m, err := fpvt.NewClient(srv.URL).Meeting(context.Background())
+		m, err := cl.Meeting(context.Background())
 		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Stages, err = cl.Stages(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		if err := ids.Bind(m.Event.ID, m.Event.Name, false); err != nil {
 			t.Fatal(err)
 		}
-		snap := bridge.Convert(m, ids, bridge.Options{})
+		snap = bridge.Convert(m, ids, bridge.Options{})
 		for _, h := range snap.Heats {
 			seen := map[int64]bool{}
 			for _, sl := range h.Slots {
@@ -150,10 +171,36 @@ func TestBridgeReadsSimulator(t *testing.T) {
 				seen[sl.Node] = true
 			}
 		}
+		for _, h := range snap.Heats {
+			if h.Status == "projected" {
+				sawProjected = true
+			}
+		}
 		if step == 119 {
 			if len(snap.Classes) < 3 || len(snap.Races) == 0 || len(snap.Classes[0].Ranking) == 0 {
 				t.Errorf("after 30 min: %d classes, %d races", len(snap.Classes), len(snap.Races))
 			}
 		}
+	}
+	// By now the day is over: the Finals are a bracket, with seeds and the stage standings.
+	var finals *gfpv.Class
+	for i := range snap.Classes {
+		if snap.Classes[i].Name == "Finals" {
+			finals = &snap.Classes[i]
+		}
+	}
+	if finals == nil || finals.Kind != "bracket" || len(finals.Ranking) != 8 || !sawProjected {
+		t.Fatalf("finals: %+v, saw projected heats: %v", finals, sawProjected)
+	}
+	seeds := 0
+	for _, h := range snap.Heats {
+		for _, sl := range h.Slots {
+			if sl.Seed != nil {
+				seeds++
+			}
+		}
+	}
+	if seeds != 8 {
+		t.Errorf("seeded seats: %d, want 8 (losers race and final)", seeds)
 	}
 }

@@ -10,7 +10,7 @@
 
 ## What gets published
 
-Pilots, one class per stage (or per race type), one heat per race with its laps and results, rankings (points, or best consecutive laps) and the live race. Bracket races show as plain heats for now.
+Pilots, one class per stage (or per race type), one heat per race with its laps and results, holeshots, rankings (points, or best consecutive laps) and the live race lap by lap (polled every second while a race runs). Elimination stages made with FPVTrackside's Seeder are published as brackets: races not sent yet show as upcoming heats with where each seat comes from, and the stage standings are the ranking. Other bracket races show as plain heats.
 
 ## Development
 

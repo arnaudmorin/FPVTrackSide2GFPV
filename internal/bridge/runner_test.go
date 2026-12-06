@@ -22,6 +22,7 @@ import (
 type fakeFPVT struct {
 	mu      sync.Mutex
 	meeting []byte
+	stages  []fpvt.Stage // served on /stages when set
 	down    bool
 }
 
@@ -32,11 +33,16 @@ func (f *fakeFPVT) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"busy"}`, 503)
 		return
 	}
-	if r.URL.Path != "/api/v1/meeting" {
+	switch {
+	case r.URL.Path == "/api/v1/meeting":
+		w.Write(f.meeting)
+	case f.stages != nil && r.URL.Path == "/api/v1/stages":
+		json.NewEncoder(w).Encode(f.stages)
+	case f.stages != nil && strings.HasPrefix(r.URL.Path, "/api/v1/stages/"):
+		json.NewEncoder(w).Encode(f.stages[0])
+	default:
 		http.NotFound(w, r)
-		return
 	}
-	w.Write(f.meeting)
 }
 
 func (f *fakeFPVT) edit(fn func(m *fpvt.Meeting)) {
@@ -48,18 +54,26 @@ func (f *fakeFPVT) edit(fn func(m *fpvt.Meeting)) {
 	f.meeting, _ = json.Marshal(m)
 }
 
-// fakeGFPV records snapshots and answers with a status the test sets.
+// fakeGFPV records pushes and answers with a status the test sets.
+// A live-only delta is recorded as a snapshot with only Live set, and kind "delta".
 type fakeGFPV struct {
 	mu     sync.Mutex
 	status int
 	pushes []gfpv.Snapshot
+	kinds  []string
 	auth   []string
 }
 
 func (g *fakeGFPV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if r.Method != http.MethodPut || r.URL.Path != "/api/v2/events/cup-r3/snapshot" {
+	kind := ""
+	switch {
+	case r.Method == http.MethodPut && r.URL.Path == "/api/v2/events/cup-r3/snapshot":
+		kind = "snapshot"
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v2/events/cup-r3/delta":
+		kind = "delta"
+	default:
 		http.NotFound(w, r)
 		return
 	}
@@ -67,6 +81,7 @@ func (g *fakeGFPV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var s gfpv.Snapshot
 	json.Unmarshal(b, &s)
 	g.pushes = append(g.pushes, s)
+	g.kinds = append(g.kinds, kind)
 	g.auth = append(g.auth, r.Header.Get("Authorization"))
 	if g.status != 0 && g.status != 200 {
 		w.WriteHeader(g.status)
@@ -135,6 +150,57 @@ func TestRunnerPushesOnlyChanges(t *testing.T) {
 	}
 	if g.count() != 2 || g.pushes[1].Live.State != "done" || *g.pushes[1].Live.UpdatedAt != now.UnixMilli() {
 		t.Errorf("change not pushed: %d pushes", g.count())
+	}
+	if g.kinds[1] != "delta" || g.pushes[1].Heats != nil || g.pushes[1].PluginVersion != "test" {
+		t.Errorf("a live-only change should be a small delta: %s %+v", g.kinds[1], g.pushes[1])
+	}
+
+	// Anything else changing sends a whole snapshot again.
+	f.edit(func(m *fpvt.Meeting) { m.Pilots[0].Name = "Alpha Prime" })
+	if err := r.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if g.count() != 3 || g.kinds[2] != "snapshot" {
+		t.Errorf("content change: %d pushes, last %v", g.count(), g.kinds)
+	}
+}
+
+func TestRunnerPollsFasterDuringRaces(t *testing.T) {
+	r, f, _, _, _ := setup(t)
+	r.RaceInterval = 50 * time.Millisecond
+	r.Interval = time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	steps := make(chan StepInfo, 100)
+	r.OnStep = func(i StepInfo) { steps <- i }
+	go r.Run(ctx)
+	for i := 0; i < 3; i++ { // the fixture is racing: polls come every RaceInterval
+		select {
+		case <-steps:
+		case <-ctx.Done():
+			t.Fatalf("only %d polls during a race", i)
+		}
+	}
+	f.edit(func(m *fpvt.Meeting) { m.RaceControl.State = "ready" })
+	for { // drain until a poll has seen the race end
+		select {
+		case i := <-steps:
+			if i.Snapshot != nil && i.Snapshot.Live.State == "idle" {
+				goto ended
+			}
+		case <-ctx.Done():
+			t.Fatal("never left the race")
+		}
+	}
+ended:
+	select {
+	case <-steps:
+		select { // at most one more poll may be in flight
+		case <-steps:
+			t.Error("still polling fast after the race")
+		case <-time.After(200 * time.Millisecond):
+		}
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
@@ -250,5 +316,48 @@ func TestRunnerKeepsReportingRefusal(t *testing.T) {
 	r.Step(context.Background())
 	if err := r.Step(context.Background()); err == nil {
 		t.Error("a refused snapshot must stay reported until the content changes")
+	}
+}
+
+// A stage race sent while another race runs keeps the id of its projected heat.
+func TestRunnerStageRaceSentDuringARace(t *testing.T) {
+	r, f, g, _, _ := setup(t)
+	ctx := context.Background()
+	m := stageMeeting(t)
+	f.mu.Lock()
+	f.meeting, _ = json.Marshal(m)
+	f.stages = m.Stages
+	f.mu.Unlock()
+
+	if err := r.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	heatID := func(name string) (int64, string) {
+		p := g.pushes[len(g.pushes)-1]
+		for _, h := range p.Heats {
+			if h.Name == name {
+				return h.ID, h.Status
+			}
+		}
+		t.Fatalf("no heat %q in %s", name, js(p.Heats))
+		return 0, ""
+	}
+	projected, status := heatID("Losers Round 1 — Race 1")
+	if status != "projected" || !r.racing {
+		t.Fatalf("first step: %s, racing %v", status, r.racing)
+	}
+
+	// Still racing; L1-1 is sent to FPVTrackside.
+	sent := m.Races[3]
+	sent.ID, sent.Name = "a0000000-0000-0000-0000-000000000009", "Race 2-2"
+	f.edit(func(fm *fpvt.Meeting) { fm.Races = append(fm.Races, sent) })
+	f.mu.Lock()
+	f.stages[0].Races[2].State, f.stages[0].Races[2].FpvRaceID = "sent", &sent.ID
+	f.mu.Unlock()
+	if err := r.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if id, status := heatID("Losers Round 1 — Race 1"); id != projected || status != "confirmed" {
+		t.Errorf("sent L1-1: heat %d %s, want %d confirmed", id, status, projected)
 	}
 }

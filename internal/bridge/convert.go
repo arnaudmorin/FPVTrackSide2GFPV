@@ -4,8 +4,11 @@
 //
 //   - pilot            → pilot (callsign = FPVTrackside name; real name only with PublishNames)
 //   - stage, or race type for rounds outside a stage → class
-//   - race             → heat (its line-up) and, once started, a race of that heat (its results)
-//   - selected race and race-director state → live
+//   - race             → heat (its line-up) and, once finished, a race of that heat (its results)
+//   - selected race and race-director state → live; a running race's laps → live.race
+//   - an elimination stage (Seeder) → a bracket class: its races carry seeds (which place
+//     of which race fills each seat), races not sent to FPVTrackside yet are projected
+//     heats, and the stage standings are the ranking
 //
 // FPVTrackside runs each line-up once, so every heat has at most one race.
 package bridge
@@ -56,7 +59,11 @@ type classInfo struct {
 	races    []*fpvt.Race
 	types    map[string]bool
 	brackets bool
+	stage    *fpvt.Stage // an elimination stage: published as a bracket
 }
+
+// stageKey: the id key of a stage race, until FPVTrackside runs it under its own race id.
+func stageKey(st *fpvt.Stage, raceID string) string { return fmt.Sprintf("stage:%d:%s", st.ID, raceID) }
 
 func (c *converter) run() *gfpv.Snapshot {
 	m := c.m
@@ -104,6 +111,15 @@ func (c *converter) run() *gfpv.Snapshot {
 		classFor(r, &fpvt.Race{EventType: r.EventType})
 	}
 
+	// A stage race already published as a projected heat keeps its id once it is sent.
+	for i := range m.Stages {
+		for _, sr := range m.Stages[i].Races {
+			if sr.FpvRaceID != nil {
+				c.ids.Link("race", *sr.FpvRaceID, stageKey(&m.Stages[i], sr.ID))
+			}
+		}
+	}
+
 	snap := &gfpv.Snapshot{
 		Protocol:      gfpv.Protocol,
 		PluginVersion: c.opt.PluginVersion,
@@ -133,19 +149,41 @@ func (c *converter) run() *gfpv.Snapshot {
 			Status:  "confirmed",
 			Slots:   c.slots(race),
 		})
-		if race.State != "pending" || race.Start != nil {
+		switch {
+		case race.State == "running":
+			// Flown now: its laps go in live.race, so a lap only changes the live part.
+		case race.State != "pending" || race.Start != nil:
 			snap.Races = append(snap.Races, c.race(race, id, classID))
 		}
 	}
 
+	for i := range m.Stages {
+		st := &m.Stages[i]
+		if st.Format != "elimination" || len(st.Races) == 0 {
+			continue
+		}
+		ci := classes["stage:"+strings.TrimSpace(st.Name)]
+		if ci == nil { // nothing sent to FPVTrackside yet
+			ci = classFor(&fpvt.Round{EventType: "Race", Stage: st.Name}, &fpvt.Race{})
+		}
+		ci.stage = st
+		c.stageHeats(snap, st, ci, heatOf)
+	}
+
 	for _, ci := range classOrder {
-		if len(ci.races) == 0 {
+		if len(ci.races) == 0 && ci.stage == nil {
 			continue // a round with no races yet: nothing to show
 		}
 		ci.obj.Order = int64(len(snap.Classes) + 1)
 		ci.obj.Kind = classKind(ci)
 		ci.obj.Ranking = []gfpv.Rank{}
-		if !ci.brackets {
+		if n := int64(m.Event.PbLaps); n > 0 && !ci.brackets && ci.stage == nil {
+			ci.obj.ConsecutiveLaps = &n
+		}
+		switch {
+		case ci.stage != nil:
+			ci.obj.RankingLabel, ci.obj.Ranking = c.standings(ci.stage)
+		case !ci.brackets:
 			label, ranking := c.ranking(ci, practice)
 			ci.obj.RankingLabel, ci.obj.Ranking = label, ranking
 		}
@@ -162,7 +200,72 @@ func (c *converter) run() *gfpv.Snapshot {
 			snap.Live.CurrentHeatID = &id
 		}
 	}
+	for i := range m.Races {
+		race := &m.Races[i]
+		if race.State == "running" {
+			snap.Live.Race = c.liveRace(race, heatOf[race.ID])
+			break
+		}
+	}
 	return snap
+}
+
+// liveRace is the running race, lap by lap.
+func (c *converter) liveRace(race *fpvt.Race, heatID int64) *gfpv.LiveRace {
+	out := &gfpv.LiveRace{HeatID: heatID, TargetLaps: targetLaps(race), Results: []gfpv.LiveResult{}}
+	if race.Start != nil && !race.Start.IsZero() {
+		ms := race.Start.UnixMilli()
+		out.StartedAt = &ms
+	}
+	laps, holeshots := countedLaps(race)
+	for _, pid := range c.lineup(race) {
+		r := gfpv.LiveResult{PilotID: c.pilots[pid].ID, Laps: laps[pid], HoleshotMs: holeshots[pid]}
+		if r.Laps == nil {
+			r.Laps = []int64{}
+		}
+		if len(r.Laps) > maxLaps {
+			r.Laps = r.Laps[:maxLaps]
+		}
+		r.Finished = out.TargetLaps != nil && int64(len(r.Laps)) >= *out.TargetLaps
+		out.Results = append(out.Results, r)
+		if len(out.Results) == maxResults {
+			break
+		}
+	}
+	return out
+}
+
+// lineup: the line-up in order, then anyone with laps or a result who left it.
+func (c *converter) lineup(race *fpvt.Race) []string {
+	var who []string
+	seen := map[string]bool{}
+	add := func(pid, name string) {
+		if pid == "" || seen[pid] {
+			return
+		}
+		seen[pid] = true
+		who = append(who, pid)
+		c.pilot(pid, name, "", "")
+	}
+	for _, rp := range race.Pilots {
+		add(rp.PilotID, rp.Name)
+	}
+	for _, r := range race.Results {
+		add(r.PilotID, r.Name)
+	}
+	for _, l := range race.Laps {
+		add(l.PilotID, "")
+	}
+	return who
+}
+
+// targetLaps: FPVTrackside sets a lap count on every race, but only Race types finish on it.
+func targetLaps(race *fpvt.Race) *int64 {
+	if race.TargetLaps < 1 || (race.EventType != "" && race.EventType != "Race") {
+		return nil
+	}
+	n := int64(race.TargetLaps)
+	return &n
 }
 
 // pilot registers a pilot (once) and returns its GFPV id.
@@ -236,41 +339,21 @@ func (c *converter) slots(race *fpvt.Race) []gfpv.Slot {
 }
 
 func (c *converter) race(race *fpvt.Race, id, classID int64) gfpv.Race {
-	out := gfpv.Race{ID: id, HeatID: id, ClassID: &classID, Round: int64(race.RoundNumber), Results: []gfpv.Result{}}
+	out := gfpv.Race{ID: id, HeatID: id, ClassID: &classID, Round: int64(race.RoundNumber), Results: []gfpv.Result{},
+		TargetLaps: targetLaps(race)}
 	if race.Start != nil && !race.Start.IsZero() {
 		ms := race.Start.UnixMilli()
 		out.StartedAt = &ms
 	}
 
-	laps := countedLaps(race)
+	laps, holeshots := countedLaps(race)
 	results := map[string]*fpvt.Result{}
 	for i := range race.Results {
 		results[race.Results[i].PilotID] = &race.Results[i]
 	}
 
-	// Line-up order first, then anyone with laps or a result who left the line-up.
-	var who []string
-	seen := map[string]bool{}
-	add := func(pid, name string) {
-		if pid == "" || seen[pid] {
-			return
-		}
-		seen[pid] = true
-		who = append(who, pid)
-		c.pilot(pid, name, "", "")
-	}
-	for _, rp := range race.Pilots {
-		add(rp.PilotID, rp.Name)
-	}
-	for _, r := range race.Results {
-		add(r.PilotID, r.Name)
-	}
-	for _, l := range race.Laps {
-		add(l.PilotID, "")
-	}
-
-	for _, pid := range who {
-		r := gfpv.Result{PilotID: c.pilots[pid].ID, Laps: laps[pid]}
+	for _, pid := range c.lineup(race) {
+		r := gfpv.Result{PilotID: c.pilots[pid].ID, Laps: laps[pid], HoleshotMs: holeshots[pid]}
 		if r.Laps == nil {
 			r.Laps = []int64{}
 		}
@@ -305,20 +388,27 @@ func (c *converter) race(race *fpvt.Race, id, classID int64) gfpv.Race {
 	return out
 }
 
-// countedLaps: valid laps per pilot in order, holeshot (lap 0) removed, in ms.
-func countedLaps(race *fpvt.Race) map[string][]int64 {
+// countedLaps: valid laps per pilot in order, in ms, and each pilot's holeshot (lap 0) apart.
+func countedLaps(race *fpvt.Race) (map[string][]int64, map[string]*int64) {
 	type lap struct {
 		n  int
 		ms int64
 	}
 	by := map[string][]lap{}
+	holeshots := map[string]*int64{}
 	for _, l := range race.Laps {
-		if !l.Valid || l.Number < 1 {
+		if !l.Valid {
 			continue
 		}
-		if ms := toMs(l.LengthSeconds); ms > 0 {
-			by[l.PilotID] = append(by[l.PilotID], lap{l.Number, ms})
+		ms := toMs(l.LengthSeconds)
+		if ms <= 0 {
+			continue
 		}
+		if l.Number < 1 {
+			holeshots[l.PilotID] = &ms
+			continue
+		}
+		by[l.PilotID] = append(by[l.PilotID], lap{l.Number, ms})
 	}
 	out := map[string][]int64{}
 	for pid, ls := range by {
@@ -327,7 +417,7 @@ func countedLaps(race *fpvt.Race) map[string][]int64 {
 			out[pid] = append(out[pid], l.ms)
 		}
 	}
-	return out
+	return out, holeshots
 }
 
 // ranking for a class that isn't a bracket:
@@ -344,7 +434,11 @@ func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, [
 	points := map[string]int{}
 	anyPoints := false
 	for _, race := range ci.races {
-		for pid, laps := range countedLaps(race) {
+		if race.State == "running" {
+			continue // ranked once it's finished: a lap then only changes the live part
+		}
+		laps, _ := countedLaps(race)
+		for pid, laps := range laps {
 			if t := bestConsecutive(laps, n); t > 0 && (best[pid] == 0 || t < best[pid]) {
 				best[pid] = t
 			}
@@ -424,9 +518,12 @@ func bestConsecutive(laps []int64, n int) int64 {
 	return best
 }
 
-// classKind: brackets are published as "other" for now. FPVTrackside's meeting
-// doesn't say which heat feeds which, and GFPV Link draws brackets from those seeds.
+// classKind: a Seeder elimination stage is a bracket. Other bracket races are "other":
+// the meeting alone doesn't say which heat feeds which, and GFPV Link draws brackets from those seeds.
 func classKind(ci *classInfo) string {
+	if ci.stage != nil {
+		return "bracket"
+	}
 	if ci.brackets {
 		return "other"
 	}

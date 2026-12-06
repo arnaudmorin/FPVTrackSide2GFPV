@@ -74,6 +74,22 @@ func (s *IDs) Get(kind, key string) int64 {
 	return max + 1
 }
 
+// Link gives key the id of existing key to, if key has none yet and to has one.
+// A stage race published before it was sent keeps its heat id once FPVTrackside runs it.
+func (s *IDs) Link(kind, key, to string) {
+	m := s.Kinds[kind]
+	if m == nil {
+		return
+	}
+	if _, ok := m[key]; ok {
+		return
+	}
+	if id, ok := m[to]; ok {
+		m[key] = id
+		s.dirty = true
+	}
+}
+
 // Bind ties the state to an FPVTrackside event. It refuses another event unless rebind
 // is set, in which case the ids start over for the new event.
 func (s *IDs) Bind(eventID, eventName string, rebind bool) error {

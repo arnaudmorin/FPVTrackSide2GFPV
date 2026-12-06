@@ -2,7 +2,9 @@
 // a race laptop. It serves GET /api/v1/meeting in FPVTrackside's JSON shape
 // (FPVTracksideCore Webb/Api: MeetingDto and friends) while races run:
 //
-//   - a time trial round, two race rounds, then a "Finals" stage with the top 4 on points
+//   - a time trial round, two race rounds, then a "Finals" stage: the top 4 on points
+//     in one race, or with 8 pilots or more a Seeder elimination stage (two semis, a
+//     losers race and a final) also served on GET /api/v1/stages
 //   - every race goes ready → starting → running → finished like the race director's screen
 //   - laps appear as they are flown; pilots have a pace, some laps are false reads
 //     (invalid), and pilots sometimes crash out (DNF)
@@ -57,6 +59,7 @@ type Sim struct {
 	phase    string
 	phaseAt  time.Time // simulated time the phase began
 	finalsOn bool
+	stage    *stage // the Finals stage, with 8 pilots or more
 	done     bool
 	eventNo  int
 }
@@ -193,7 +196,7 @@ func (s *Sim) newEvent(at time.Time) {
 		s.pilots = append(s.pilots, p)
 	}
 	s.rounds, s.races = nil, nil
-	s.finalsOn, s.done = false, false
+	s.finalsOn, s.done, s.stage = false, false, nil
 	s.addRound("TimeTrial", "", "", s.shuffled(), 4, "None")
 	s.addRound("Race", "", "", s.shuffled(), 3, "None")
 	s.addRound("Race", "", "", s.shuffled(), 3, "None")
@@ -275,8 +278,12 @@ func (s *Sim) advance(now time.Time) {
 				return
 			}
 			at := s.phaseAt.Add(finishedSecs * time.Second)
-			if s.current == len(s.races)-1 && !s.finalsOn {
-				s.addFinals()
+			if s.current == len(s.races)-1 {
+				if !s.finalsOn {
+					s.addFinals()
+				} else {
+					s.stageSend()
+				}
 			}
 			if s.current == len(s.races)-1 {
 				s.done = true
@@ -310,6 +317,11 @@ func (s *Sim) addFinals() {
 		}
 		return best[ps[i]] > 0 && (best[ps[j]] == 0 || best[ps[i]] < best[ps[j]])
 	})
+	if len(ps) >= 8 {
+		s.addStage(ps[:8])
+		s.logf("finals stage: %s", names(ps[:8]))
+		return
+	}
 	s.addRound("Race", "Final", "Finals", ps[:min(4, len(ps))], 3, "Winners")
 	s.logf("finals: %s", names(ps[:min(4, len(ps))]))
 }

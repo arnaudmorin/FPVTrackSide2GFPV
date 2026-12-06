@@ -1,4 +1,4 @@
-// Package gfpv speaks GFPV Link protocol v2
+// Package gfpv speaks GFPV Link protocol v2, with the optional 2.1 fields
 // (RotorHazard-GFPV-Link docs/protocol.md): the snapshot payload and the push client.
 package gfpv
 
@@ -33,7 +33,9 @@ type Class struct {
 	Format       *string `json:"format"`
 	Order        int64   `json:"order"`
 	RankingLabel *string `json:"ranking_label"`
-	Ranking      []Rank  `json:"ranking"`
+	// ConsecutiveLaps is the N of "best N consecutive laps" (2.1).
+	ConsecutiveLaps *int64 `json:"consecutive_laps,omitempty"`
+	Ranking         []Rank `json:"ranking"`
 }
 
 type Rank struct {
@@ -77,12 +79,14 @@ type Seed struct {
 }
 
 type Race struct {
-	ID        int64    `json:"id"`
-	HeatID    int64    `json:"heat_id"`
-	ClassID   *int64   `json:"class_id"`
-	Round     int64    `json:"round"`
-	StartedAt *int64   `json:"started_at"`
-	Results   []Result `json:"results"`
+	ID        int64  `json:"id"`
+	HeatID    int64  `json:"heat_id"`
+	ClassID   *int64 `json:"class_id"`
+	Round     int64  `json:"round"`
+	StartedAt *int64 `json:"started_at"`
+	// TargetLaps is the lap count that finishes the race; nil = time-based (2.1).
+	TargetLaps *int64   `json:"target_laps,omitempty"`
+	Results    []Result `json:"results"`
 }
 
 type Result struct {
@@ -91,12 +95,38 @@ type Result struct {
 	Laps      []int64 `json:"laps"`
 	TotalMs   *int64  `json:"total_ms"`
 	BestLapMs *int64  `json:"best_lap_ms"`
+	// HoleshotMs is the time from the start to the first crossing, not in Laps (2.1).
+	HoleshotMs *int64 `json:"holeshot_ms,omitempty"`
 }
 
 type Live struct {
 	CurrentHeatID *int64 `json:"current_heat_id"`
 	State         string `json:"state"` // idle | staging | racing | done
 	UpdatedAt     *int64 `json:"updated_at"`
+	// Race is the race being flown, lap by lap (2.1); nil when none is running.
+	Race *LiveRace `json:"race"`
+}
+
+// LiveRace is the race in progress, before it has results.
+type LiveRace struct {
+	HeatID     int64        `json:"heat_id"`
+	StartedAt  *int64       `json:"started_at"`
+	TargetLaps *int64       `json:"target_laps"`
+	Results    []LiveResult `json:"results"`
+}
+
+type LiveResult struct {
+	PilotID    int64   `json:"pilot_id"`
+	HoleshotMs *int64  `json:"holeshot_ms"`
+	Laps       []int64 `json:"laps"`
+	Finished   bool    `json:"finished"`
+}
+
+// LiveDelta is a delta push that only carries the live state.
+type LiveDelta struct {
+	Protocol      int    `json:"protocol"`
+	PluginVersion string `json:"plugin_version"`
+	Live          Live   `json:"live"`
 }
 
 // Error is a push the server refused or could not take.
@@ -193,6 +223,18 @@ func (c *Client) PushSnapshot(ctx context.Context, s *Snapshot) (int64, error) {
 	}
 	path := "/api/v2/events/" + url.PathEscape(c.Event) + "/snapshot"
 	if err := c.do(ctx, http.MethodPut, path, s, &body); err != nil {
+		return 0, err
+	}
+	return body.Revision, nil
+}
+
+// PushLive sends only the live state (a delta) and returns the new revision.
+func (c *Client) PushLive(ctx context.Context, d *LiveDelta) (int64, error) {
+	var body struct {
+		Revision int64 `json:"revision"`
+	}
+	path := "/api/v2/events/" + url.PathEscape(c.Event) + "/delta"
+	if err := c.do(ctx, http.MethodPost, path, d, &body); err != nil {
 		return 0, err
 	}
 	return body.Revision, nil

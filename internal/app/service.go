@@ -152,8 +152,10 @@ func (s *Service) Start() error {
 		IDs:      ids,
 		Options:  bridge.Options{PublishNames: c.PublishNames, PluginVersion: "fpvt2gfpv " + s.Version},
 		Interval: time.Duration(c.IntervalSeconds) * time.Second,
-		Log:      log.New(logWriter{s}, "", 0),
-		OnStep:   s.onStep,
+		// During a race, laps should reach pilots' phones within about a second.
+		RaceInterval: time.Second,
+		Log:          log.New(logWriter{s}, "", 0),
+		OnStep:       s.onStep,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

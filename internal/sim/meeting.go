@@ -268,6 +268,25 @@ func (s *Sim) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/meeting", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, s.Meeting())
 	})
+	mux.HandleFunc("GET /api/v1/stages", func(w http.ResponseWriter, r *http.Request) {
+		var out []stageSummaryDto
+		for _, st := range s.Stages() {
+			out = append(out, st.stageSummaryDto)
+		}
+		if out == nil {
+			out = []stageSummaryDto{}
+		}
+		write(w, 200, out)
+	})
+	mux.HandleFunc("GET /api/v1/stages/{id}", func(w http.ResponseWriter, r *http.Request) {
+		for _, st := range s.Stages() {
+			if strconv.Itoa(st.ID) == r.PathValue("id") {
+				write(w, 200, st)
+				return
+			}
+		}
+		write(w, 404, map[string]string{"error": "not_found", "message": "no such stage"})
+	})
 	mux.HandleFunc("GET /api/v1/{$}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		name := s.event.Name
@@ -275,7 +294,7 @@ func (s *Sim) Handler() http.Handler {
 		write(w, 200, map[string]any{"server": "FPVTrackside simulator (fpvt-sim)", "event": name, "docs": "/api/v1/meeting"})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		write(w, 404, map[string]string{"error": "not_found", "message": "the simulator only serves GET /api/v1/meeting"})
+		write(w, 404, map[string]string{"error": "not_found", "message": "the simulator only serves GET /api/v1/meeting and /api/v1/stages"})
 	})
 	return mux
 }
