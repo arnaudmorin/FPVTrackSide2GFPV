@@ -5,10 +5,14 @@ import (
 	"strconv"
 )
 
-// With 8 pilots or more, the Finals are a small stage like FPVTrackside's Seeder runs:
-// the top 8 fly two semis; places 1–2 of each go to the final, places 3–4 to the
-// losers race. Its races are sent to FPVTrackside (added to the Finals round) once
-// their line-up is known, and the stage is served on GET /api/v1/stages.
+// With 8 pilots or more, the Finals are a stage like FPVTrackside's Seeder runs, in
+// races of 4 where places 1–2 go on:
+//   - 8 pilots: two semis; places 1–2 go to the final, 3–4 to the losers race;
+//   - 16 pilots (16 or more in the event): double elimination, 14 races. Winners
+//     rounds 1–3, losers rounds 1–4, then a grand final of the winners final's top 2
+//     and the losers final's top 2.
+// Its races are sent to FPVTrackside (added to the Finals round) once their line-up
+// is known, and the stage is served on GET /api/v1/stages.
 
 type stage struct {
 	ID    int
@@ -30,17 +34,52 @@ type stageSrc struct {
 	Rank int
 }
 
+// sr is a stage race: id, round, title, and where its seats come from
+// ("W1-1:1" = place 1 of W1-1). Ids starting with L are in the losers bracket.
+func sr(id string, round int, title string, from ...string) *stageRace {
+	r := &stageRace{ID: id, Round: round, Title: title, Group: "Winners", Bracket: "Winners"}
+	if id[0] == 'L' {
+		r.Group, r.Bracket = "Losers", "Losers"
+	}
+	for _, f := range from {
+		i := len(f) - 2
+		r.From = append(r.From, stageSrc{From: f[:i], Rank: int(f[i+1] - '0')})
+	}
+	return r
+}
+
 func (s *Sim) addStage(top []*pilot) {
 	s.addRound("Race", "", "Finals", top, 3, "Winners")
-	n := len(s.races)
 	st := &stage{ID: 1, Name: "Finals", Round: s.rounds[len(s.rounds)-1], Seeds: top}
-	st.Races = []*stageRace{
-		{ID: "W1-1", Group: "Winners", Bracket: "Winners", Title: "Winners Round 1 — Race 1", Round: 1, Race: s.races[n-2]},
-		{ID: "W1-2", Group: "Winners", Bracket: "Winners", Title: "Winners Round 1 — Race 2", Round: 1, Race: s.races[n-1]},
-		{ID: "L1-1", Group: "Losers", Bracket: "Losers", Title: "Losers Round 1 — Race 1", Round: 2,
-			From: []stageSrc{{"W1-1", 3}, {"W1-2", 3}, {"W1-1", 4}, {"W1-2", 4}}},
-		{ID: "W2-1", Group: "Winners", Bracket: "Winners", Title: "Final", Round: 2,
-			From: []stageSrc{{"W1-1", 1}, {"W1-2", 1}, {"W1-1", 2}, {"W1-2", 2}}},
+	if len(top) == 16 {
+		st.Races = []*stageRace{
+			sr("W1-1", 1, "Winners Round 1 — Race 1"),
+			sr("W1-2", 1, "Winners Round 1 — Race 2"),
+			sr("W1-3", 1, "Winners Round 1 — Race 3"),
+			sr("W1-4", 1, "Winners Round 1 — Race 4"),
+			sr("L1-1", 2, "Losers Round 1 — Race 1", "W1-1:3", "W1-2:3", "W1-1:4", "W1-2:4"),
+			sr("L1-2", 2, "Losers Round 1 — Race 2", "W1-3:3", "W1-4:3", "W1-3:4", "W1-4:4"),
+			sr("W2-1", 2, "Winners Round 2 — Race 1", "W1-1:1", "W1-2:1", "W1-1:2", "W1-2:2"),
+			sr("W2-2", 2, "Winners Round 2 — Race 2", "W1-3:1", "W1-4:1", "W1-3:2", "W1-4:2"),
+			sr("L2-1", 3, "Losers Round 2 — Race 1", "L1-1:1", "L1-1:2", "W2-2:3", "W2-2:4"),
+			sr("L2-2", 3, "Losers Round 2 — Race 2", "L1-2:1", "L1-2:2", "W2-1:3", "W2-1:4"),
+			sr("W3-1", 3, "Winners Final", "W2-1:1", "W2-2:1", "W2-1:2", "W2-2:2"),
+			sr("L3-1", 4, "Losers Round 3", "L2-1:1", "L2-2:1", "L2-1:2", "L2-2:2"),
+			sr("L4-1", 5, "Losers Final", "L3-1:1", "L3-1:2", "W3-1:3", "W3-1:4"),
+			sr("GF", 6, "Grand Final", "W3-1:1", "L4-1:1", "W3-1:2", "L4-1:2"),
+		}
+	} else {
+		st.Races = []*stageRace{
+			sr("W1-1", 1, "Winners Round 1 — Race 1"),
+			sr("W1-2", 1, "Winners Round 1 — Race 2"),
+			sr("L1-1", 2, "Losers Round 1 — Race 1", "W1-1:3", "W1-2:3", "W1-1:4", "W1-2:4"),
+			sr("W2-1", 2, "Final", "W1-1:1", "W1-2:1", "W1-1:2", "W1-2:2"),
+		}
+	}
+	// Round 1 is seeded and flown straight away: it is the round just added.
+	first := s.races[len(s.races)-len(top)/4:]
+	for i, r := range first {
+		st.Races[i].Race = r
 	}
 	s.stage = st
 }
@@ -235,30 +274,45 @@ func (s *Sim) Stages() []stageDto {
 		}
 	}
 
-	// Standings: the final's order, then the losers race's, then the rest by seed.
-	ranked := map[*pilot]bool{}
-	add := func(p *pilot, detail string) {
-		if ranked[p] {
-			return
+	// Standings: who went furthest first. Each pilot is placed by the last stage race
+	// they finished (later race first), then by their place in it; pilots who haven't
+	// finished a race follow by seed.
+	type standing struct {
+		p          *pilot
+		race, rank int
+		title      string
+	}
+	var rows []standing
+	for _, p := range st.Seeds {
+		row := standing{p: p, race: -1}
+		for i, sr := range st.Races {
+			for k, q := range s.stageOrder(sr.ID) {
+				if q == p {
+					row.race, row.rank, row.title = i, k, sr.Title
+				}
+			}
 		}
-		ranked[p] = true
-		d.Standings = append(d.Standings, stageStandingDto{Rank: len(d.Standings) + 1, PilotID: p.ID, Name: p.Name, Detail: detail})
+		rows = append(rows, row)
 	}
-	final, losers := s.stageOrder("W2-1"), s.stageOrder("L1-1")
-	for _, p := range final {
-		add(p, "Final")
-	}
-	for _, p := range losers {
-		add(p, "Losers race")
-	}
-	rest := append([]*pilot(nil), st.Seeds...)
-	sort.SliceStable(rest, func(i, j int) bool { return seed[rest[i]] < seed[rest[j]] })
-	for _, p := range rest {
-		if !ranked[p] {
-			d.Standings = append(d.Standings, stageStandingDto{Rank: len(d.Standings) + 1, PilotID: p.ID, Name: p.Name, Detail: "Seed " + strconv.Itoa(seed[p]), Tied: true})
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.race != b.race {
+			return a.race > b.race
 		}
+		if a.race < 0 {
+			return seed[a.p] < seed[b.p]
+		}
+		return a.rank < b.rank
+	})
+	for i, r := range rows {
+		detail := r.title
+		if r.race < 0 {
+			detail = "Seed " + strconv.Itoa(seed[r.p])
+		}
+		d.Standings = append(d.Standings, stageStandingDto{Rank: i + 1, PilotID: r.p.ID, Name: r.p.Name, Detail: detail, Tied: r.race < 0})
 	}
-	if final != nil {
+	last := st.Races[len(st.Races)-1]
+	if final := s.stageOrder(last.ID); final != nil {
 		d.Champion = &final[0].Name
 		d.IsComplete = true
 	}

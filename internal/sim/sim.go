@@ -3,8 +3,9 @@
 // (FPVTracksideCore Webb/Api: MeetingDto and friends) while races run:
 //
 //   - a time trial round, two race rounds, then a "Finals" stage: the top 4 on points
-//     in one race, or with 8 pilots or more a Seeder elimination stage (two semis, a
-//     losers race and a final) also served on GET /api/v1/stages
+//     in one race, or a Seeder elimination stage also served on GET /api/v1/stages:
+//     the top 8 (two semis, a losers race and a final) from 8 pilots, the top 16 in
+//     double elimination from 16 pilots
 //   - every race goes ready → starting → running → finished like the race director's screen
 //   - laps appear as they are flown; pilots have a pace, some laps are false reads
 //     (invalid), and pilots sometimes crash out (DNF)
@@ -317,9 +318,10 @@ func (s *Sim) addFinals() {
 		}
 		return best[ps[i]] > 0 && (best[ps[j]] == 0 || best[ps[i]] < best[ps[j]])
 	})
-	if len(ps) >= 8 {
-		s.addStage(ps[:8])
-		s.logf("finals stage: %s", names(ps[:8]))
+	if n := len(ps) / 8 * 8; n >= 8 {
+		n = min(n, 16) // a bracket of 8, or 16 with 16 pilots or more
+		s.addStage(ps[:n])
+		s.logf("finals stage, %d pilots: %s", n, names(ps[:n]))
 		return
 	}
 	s.addRound("Race", "Final", "Finals", ps[:min(4, len(ps))], 3, "Winners")

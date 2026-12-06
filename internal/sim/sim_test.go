@@ -204,3 +204,80 @@ func TestBridgeReadsSimulator(t *testing.T) {
 		t.Errorf("seeded seats: %d, want 8 (losers race and final)", seeds)
 	}
 }
+
+// 24 pilots: the top 16 fly a double elimination, published as a 14-heat bracket.
+func TestSixteenPilotBracket(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)}
+	s := newSim(c, 24)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	cl := fpvt.NewClient(srv.URL)
+	ids, _ := bridge.LoadIDs(t.TempDir() + "/ids.json")
+	var snap *gfpv.Snapshot
+	projected := map[string]int64{} // heat name → id while projected
+	for i := 0; i < 3000; i++ {
+		c.add(10 * time.Second)
+		m, err := cl.Meeting(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Stages, err = cl.Stages(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		ids.Bind(m.Event.ID, m.Event.Name, false)
+		snap = bridge.Convert(m, ids, bridge.Options{})
+		for _, h := range snap.Heats {
+			if h.Status == "projected" {
+				projected[h.Name] = h.ID
+			}
+		}
+		if m.CurrentRaceID == nil {
+			break
+		}
+	}
+
+	st := s.Stages()[0]
+	if len(st.Races) != 14 || !st.IsComplete || len(st.Standings) != 16 {
+		t.Fatalf("stage: %d races, complete %v, %d standings", len(st.Races), st.IsComplete, len(st.Standings))
+	}
+	for _, r := range st.Races {
+		if r.State != "finished" || len(r.Pilots) != 4 {
+			t.Errorf("%s: %s, %d pilots", r.ID, r.State, len(r.Pilots))
+		}
+	}
+	gf := st.Races[13]
+	if *st.Champion != gf.Pilots[0].Name || st.Standings[0].PilotID != gf.Pilots[0].PilotID || st.Standings[3].Detail != "Grand Final" {
+		t.Errorf("champion %s, standings %+v", *st.Champion, st.Standings[:4])
+	}
+
+	var bracket int
+	seeds := 0
+	ids2 := map[string]int64{}
+	for _, cl := range snap.Classes {
+		if cl.Kind == "bracket" {
+			bracket++
+			for _, h := range snap.Heats {
+				if h.ClassID != nil && *h.ClassID == cl.ID {
+					ids2[h.Name] = h.ID
+					for _, sl := range h.Slots {
+						if sl.Seed != nil {
+							seeds++
+						}
+					}
+				}
+			}
+		}
+	}
+	// Every race after round 1 has 4 seeded seats: 10 races.
+	if bracket != 1 || len(ids2) != 14 || seeds != 40 {
+		t.Errorf("bracket classes %d, heats %d, seeded seats %d", bracket, len(ids2), seeds)
+	}
+	if len(projected) != 10 {
+		t.Errorf("projected heats seen: %d, want 10", len(projected))
+	}
+	for name, id := range projected {
+		if ids2[name] != id {
+			t.Errorf("%s: projected as heat %d, flown as %d", name, id, ids2[name])
+		}
+	}
+}
