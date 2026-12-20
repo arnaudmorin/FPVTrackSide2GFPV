@@ -113,6 +113,8 @@ func TestConfigValidation(t *testing.T) {
 		`{"event":"a b"}`,
 		`{"interval_seconds":0.5}`,
 		`{"interval_seconds":120}`,
+		`{"consecutive_laps":-1}`,
+		`{"consecutive_laps":50}`,
 	} {
 		if w := do(t, h, "PUT", "/api/config", body, nil); w.Code != 400 {
 			t.Errorf("%s: %d", body, w.Code)

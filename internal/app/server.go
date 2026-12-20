@@ -90,6 +90,7 @@ func publicConfig(c Config) map[string]any {
 		"has_token":        c.Token != "",
 		"interval_seconds": c.IntervalSeconds,
 		"publish_names":    c.PublishNames,
+		"consecutive_laps": c.ConsecutiveLaps,
 		"enabled":          c.Enabled,
 	}
 }

@@ -150,7 +150,7 @@ func (s *Service) Start() error {
 		FPVT:     fpvt.NewClient(c.FPVTURL),
 		GFPV:     g,
 		IDs:      ids,
-		Options:  bridge.Options{PublishNames: c.PublishNames, PluginVersion: "fpvt2gfpv " + s.Version},
+		Options:  bridge.Options{PublishNames: c.PublishNames, ConsecutiveLaps: c.ConsecutiveLaps, PluginVersion: "fpvt2gfpv " + s.Version},
 		Interval: time.Duration(c.IntervalSeconds) * time.Second,
 		// During a race, laps should reach pilots' phones within about a second.
 		RaceInterval: time.Second,

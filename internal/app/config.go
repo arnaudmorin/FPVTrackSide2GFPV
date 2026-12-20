@@ -22,6 +22,8 @@ type Config struct {
 	Token           string `json:"token,omitempty"`
 	IntervalSeconds int    `json:"interval_seconds"`
 	PublishNames    bool   `json:"publish_names"`
+	// ConsecutiveLaps is the N of "best N consecutive laps"; 0 = FPVTrackside's PB laps.
+	ConsecutiveLaps int `json:"consecutive_laps"`
 	// Enabled: publishing was on when the bridge last ran, so it resumes on start.
 	Enabled bool `json:"enabled"`
 }
@@ -66,6 +68,9 @@ func (c *Config) Normalize() error {
 	}
 	if c.IntervalSeconds < 1 || c.IntervalSeconds > 60 {
 		return errors.New("the polling interval must be between 1 and 60 seconds")
+	}
+	if c.ConsecutiveLaps < 0 || c.ConsecutiveLaps > 20 {
+		return errors.New("consecutive laps must be between 1 and 20, or empty to follow FPVTrackside")
 	}
 	for name, u := range map[string]string{"FPVTrackside address": c.FPVTURL, "GFPV Link server": c.Server} {
 		if u == "" {

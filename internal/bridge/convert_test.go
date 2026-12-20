@@ -53,8 +53,6 @@ func pilotID(t *testing.T, s *gfpv.Snapshot, callsign string) int64 {
 	return 0
 }
 
-func ptr[T any](v T) *T { return &v }
-
 func TestConvertClasses(t *testing.T) {
 	s := convert(t, loadMeeting(t), newIDs(t), Options{})
 	if len(s.Classes) != 3 {
@@ -66,13 +64,13 @@ func TestConvertClasses(t *testing.T) {
 	if tt.Name != "Time trial" || tt.Kind != "qualifier" || tt.Order != 1 {
 		t.Errorf("time trial class: %+v", tt)
 	}
-	if tt.RankingLabel == nil || *tt.RankingLabel != "Best 2 consecutive laps · best lap" {
+	if tt.RankingLabel == nil || *tt.RankingLabel != "Best 2 consecutive laps" {
 		t.Errorf("time trial label: %v", tt.RankingLabel)
 	}
 	// Bravo 18.000+19.000, Alpha 20.500+19.250 (the invalid 1.2 s lap is ignored); Delta is a practice pilot.
 	want := []gfpv.Rank{
-		{PilotID: pilotID(t, s, "Bravo"), Position: 1, Metric: ptr("0:37.000 (best lap 0:18.000)")},
-		{PilotID: pilotID(t, s, "Alpha"), Position: 2, Metric: ptr("0:39.750 (best lap 0:19.250)")},
+		{PilotID: pilotID(t, s, "Bravo"), Position: 1, Metric: ptr("0:37.000")},
+		{PilotID: pilotID(t, s, "Alpha"), Position: 2, Metric: ptr("0:39.750")},
 	}
 	if !reflect.DeepEqual(tt.Ranking, want) {
 		t.Errorf("time trial ranking:\n got %s\nwant %s", js(tt.Ranking), js(want))
@@ -425,5 +423,21 @@ func TestConvertStage(t *testing.T) {
 		if h.Name == "Losers Round 1 — Race 1" && (h.ID != l1.ID || h.Status != "confirmed") {
 			t.Errorf("sent L1-1: id %d (was %d), %s", h.ID, l1.ID, h.Status)
 		}
+	}
+}
+
+func TestConsecutiveLapsSetting(t *testing.T) {
+	// The bridge setting wins over the event's PB laps (2 in the fixture).
+	s := convert(t, loadMeeting(t), newIDs(t), Options{ConsecutiveLaps: 1})
+	tt := s.Classes[0]
+	if tt.ConsecutiveLaps == nil || *tt.ConsecutiveLaps != 1 || tt.RankingLabel == nil || *tt.RankingLabel != "Fastest lap" {
+		t.Fatalf("time trial with 1 lap: %s", js(tt))
+	}
+	want := []gfpv.Rank{
+		{PilotID: pilotID(t, s, "Bravo"), Position: 1, Metric: ptr("0:18.000")},
+		{PilotID: pilotID(t, s, "Alpha"), Position: 2, Metric: ptr("0:19.250")},
+	}
+	if !reflect.DeepEqual(tt.Ranking, want) {
+		t.Errorf("fastest lap ranking:\n got %s\nwant %s", js(tt.Ranking), js(want))
 	}
 }

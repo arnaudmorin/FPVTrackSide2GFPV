@@ -128,6 +128,10 @@
           <span class="hint">Both come from the race day in the GFPV Link admin.</span>
         </label>
       </fieldset>
+      <label>Ranking: best consecutive laps
+        <input type="number" name="consecutive_laps" min="1" max="20" placeholder="FPVTrackside’s PB laps">
+        <span class="hint">3 ranks pilots by their best 3 laps in a row. Empty: FPVTrackside’s Event › PB laps.</span>
+      </label>
       <label class="check"><input type="checkbox" name="publish_names"> Publish first and last names (otherwise callsigns only)</label>
       <div class="row">
         <button type="submit" class="primary">Save</button>
@@ -220,6 +224,7 @@ function fillForm(c) {
   form.token.placeholder = c.has_token ? "saved (paste a new one to replace it)" : "paste the token from the admin";
   form.interval_seconds.value = c.interval_seconds || 3;
   form.publish_names.checked = !!c.publish_names;
+  form.consecutive_laps.value = c.consecutive_laps || "";
 }
 function formConfig() {
   return {
@@ -229,6 +234,7 @@ function formConfig() {
     token: form.token.value,
     interval_seconds: Number(form.interval_seconds.value) || 3,
     publish_names: form.publish_names.checked,
+    consecutive_laps: Number(form.consecutive_laps.value) || 0,
   };
 }
 function formMsg(text, kind) {
@@ -270,7 +276,8 @@ function dirty() {
   if (!cfg) return false;
   const f = formConfig();
   return f.fpvt_url !== cfg.fpvt_url || f.event !== cfg.event || f.server !== cfg.server ||
-    f.interval_seconds !== cfg.interval_seconds || f.publish_names !== cfg.publish_names;
+    f.interval_seconds !== cfg.interval_seconds || f.publish_names !== cfg.publish_names ||
+    f.consecutive_laps !== (cfg.consecutive_laps || 0);
 }
 
 const missingNames = { fpvt_url: "FPVTrackside address", server: "server", event: "event ID", token: "push token" };

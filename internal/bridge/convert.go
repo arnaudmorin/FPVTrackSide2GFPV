@@ -27,6 +27,8 @@ import (
 type Options struct {
 	PublishNames  bool   // publish first and last names (off: callsigns only)
 	PluginVersion string // sent as plugin_version
+	// ConsecutiveLaps is the N of "best N consecutive laps"; 0 = the event's PB laps.
+	ConsecutiveLaps int
 }
 
 const maxStr = 120
@@ -177,7 +179,7 @@ func (c *converter) run() *gfpv.Snapshot {
 		ci.obj.Order = int64(len(snap.Classes) + 1)
 		ci.obj.Kind = classKind(ci)
 		ci.obj.Ranking = []gfpv.Rank{}
-		if n := int64(m.Event.PbLaps); n > 0 && !ci.brackets && ci.stage == nil {
+		if n := int64(c.consecutiveLaps()); n > 0 && !ci.brackets && ci.stage == nil {
 			ci.obj.ConsecutiveLaps = &n
 		}
 		switch {
@@ -423,11 +425,11 @@ func countedLaps(race *fpvt.Race) (map[string][]int64, map[string]*int64) {
 // ranking for a class that isn't a bracket:
 //   - race rounds that award points: total points
 //   - otherwise: best N consecutive laps in one race (N = the event's PB laps), like FPVTrackside's PB,
-//     ties and pilots without N laps in a row going by their best lap; the metric shows both
+//     then pilots without N laps in a row; ties go by best lap
 //
 // Practice pilots (not scored in FPVTrackside) are left out.
 func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, []gfpv.Rank) {
-	n := c.m.Event.PbLaps
+	n := c.consecutiveLaps()
 	if n < 1 {
 		n = 1
 	}
@@ -460,14 +462,14 @@ func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, [
 
 	byPoints := anyPoints && len(ci.types) == 1 && ci.types["Race"]
 	var pids []string
-	var label, unit string
+	var label string
 	if byPoints {
 		label = "Points"
 		for pid := range points {
 			pids = append(pids, pid)
 		}
 	} else {
-		label = fmt.Sprintf("Best %d consecutive laps · best lap", n)
+		label = fmt.Sprintf("Best %d consecutive laps", n)
 		if n == 1 {
 			label = "Fastest lap"
 		}
@@ -495,22 +497,26 @@ func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, [
 		if !ok || practice[pid] {
 			continue
 		}
+		var metric *string // nil: no N laps in a row yet
 		if byPoints {
-			unit = fmt.Sprintf("%d pts", points[pid])
-		} else if n == 1 {
-			unit = formatMs(bestLap[pid])
-		} else if best[pid] == 0 {
-			unit = fmt.Sprintf("– (best lap %s)", formatMs(bestLap[pid]))
-		} else {
-			unit = fmt.Sprintf("%s (best lap %s)", formatMs(best[pid]), formatMs(bestLap[pid]))
+			metric = ptr(fmt.Sprintf("%d pts", points[pid]))
+		} else if best[pid] > 0 {
+			metric = ptr(formatMs(best[pid]))
 		}
-		metric := unit
-		ranks = append(ranks, gfpv.Rank{PilotID: p.ID, Position: int64(len(ranks) + 1), Metric: &metric})
+		ranks = append(ranks, gfpv.Rank{PilotID: p.ID, Position: int64(len(ranks) + 1), Metric: metric})
 	}
 	if len(ranks) == 0 {
 		return nil, ranks
 	}
 	return &label, ranks
+}
+
+// consecutiveLaps: the bridge setting, else FPVTrackside's PB laps.
+func (c *converter) consecutiveLaps() int {
+	if c.opt.ConsecutiveLaps > 0 {
+		return c.opt.ConsecutiveLaps
+	}
+	return c.m.Event.PbLaps
 }
 
 func bestConsecutive(laps []int64, n int) int64 {
@@ -629,3 +635,5 @@ func truncate(s string, max int) string {
 	r := []rune(s)
 	return strings.TrimSpace(string(r[:max]))
 }
+
+func ptr[T any](v T) *T { return &v }
