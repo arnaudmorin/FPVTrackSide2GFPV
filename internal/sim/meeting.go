@@ -151,7 +151,7 @@ func (s *Sim) Meeting() any {
 
 	m := meetingDto{Pilots: []pilotDto{}, Rounds: []roundDto{}, Races: []raceDto{}}
 	m.Event = eventDto{
-		ID: s.event.ID, Name: s.event.Name, EventType: "Race", Laps: 3, PbLaps: 2,
+		ID: s.event.ID, Name: s.event.Name, EventType: "Race", Laps: 3, PbLaps: 3,
 		MinLapTimeSeconds: 5, PrimaryTimingSystemLocation: "EndOfLap", Start: fpvtTime(s.event.Start),
 		PilotCount: len(s.pilots),
 	}

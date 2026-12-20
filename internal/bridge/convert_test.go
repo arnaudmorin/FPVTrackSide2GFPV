@@ -66,13 +66,13 @@ func TestConvertClasses(t *testing.T) {
 	if tt.Name != "Time trial" || tt.Kind != "qualifier" || tt.Order != 1 {
 		t.Errorf("time trial class: %+v", tt)
 	}
-	if tt.RankingLabel == nil || *tt.RankingLabel != "Best 2 consecutive laps" {
+	if tt.RankingLabel == nil || *tt.RankingLabel != "Best 2 consecutive laps · best lap" {
 		t.Errorf("time trial label: %v", tt.RankingLabel)
 	}
 	// Bravo 18.000+19.000, Alpha 20.500+19.250 (the invalid 1.2 s lap is ignored); Delta is a practice pilot.
 	want := []gfpv.Rank{
-		{PilotID: pilotID(t, s, "Bravo"), Position: 1, Metric: ptr("0:37.000")},
-		{PilotID: pilotID(t, s, "Alpha"), Position: 2, Metric: ptr("0:39.750")},
+		{PilotID: pilotID(t, s, "Bravo"), Position: 1, Metric: ptr("0:37.000 (best lap 0:18.000)")},
+		{PilotID: pilotID(t, s, "Alpha"), Position: 2, Metric: ptr("0:39.750 (best lap 0:19.250)")},
 	}
 	if !reflect.DeepEqual(tt.Ranking, want) {
 		t.Errorf("time trial ranking:\n got %s\nwant %s", js(tt.Ranking), js(want))

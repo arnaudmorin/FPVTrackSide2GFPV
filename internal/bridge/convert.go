@@ -422,7 +422,8 @@ func countedLaps(race *fpvt.Race) (map[string][]int64, map[string]*int64) {
 
 // ranking for a class that isn't a bracket:
 //   - race rounds that award points: total points
-//   - otherwise: best N consecutive laps in one race (N = the event's PB laps), like FPVTrackside's PB
+//   - otherwise: best N consecutive laps in one race (N = the event's PB laps), like FPVTrackside's PB,
+//     ties and pilots without N laps in a row going by their best lap; the metric shows both
 //
 // Practice pilots (not scored in FPVTrackside) are left out.
 func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, []gfpv.Rank) {
@@ -430,7 +431,8 @@ func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, [
 	if n < 1 {
 		n = 1
 	}
-	best := map[string]int64{} // best n-consecutive total, ms
+	best := map[string]int64{}    // best n-consecutive total, ms
+	bestLap := map[string]int64{} // best single lap, ms
 	points := map[string]int{}
 	anyPoints := false
 	for _, race := range ci.races {
@@ -441,6 +443,9 @@ func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, [
 		for pid, laps := range laps {
 			if t := bestConsecutive(laps, n); t > 0 && (best[pid] == 0 || t < best[pid]) {
 				best[pid] = t
+			}
+			if l := minLap(laps); l > 0 && (bestLap[pid] == 0 || l < bestLap[pid]) {
+				bestLap[pid] = l
 			}
 		}
 		if race.State == "finished" {
@@ -462,11 +467,11 @@ func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, [
 			pids = append(pids, pid)
 		}
 	} else {
-		label = fmt.Sprintf("Best %d consecutive laps", n)
+		label = fmt.Sprintf("Best %d consecutive laps · best lap", n)
 		if n == 1 {
 			label = "Fastest lap"
 		}
-		for pid := range best {
+		for pid := range bestLap {
 			pids = append(pids, pid)
 		}
 	}
@@ -481,7 +486,7 @@ func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, [
 		if ba != bb {
 			return ba != 0 && (bb == 0 || ba < bb)
 		}
-		return false
+		return !byPoints && bestLap[a] < bestLap[b]
 	})
 
 	ranks := []gfpv.Rank{}
@@ -492,8 +497,12 @@ func (c *converter) ranking(ci *classInfo, practice map[string]bool) (*string, [
 		}
 		if byPoints {
 			unit = fmt.Sprintf("%d pts", points[pid])
+		} else if n == 1 {
+			unit = formatMs(bestLap[pid])
+		} else if best[pid] == 0 {
+			unit = fmt.Sprintf("– (best lap %s)", formatMs(bestLap[pid]))
 		} else {
-			unit = formatMs(best[pid])
+			unit = fmt.Sprintf("%s (best lap %s)", formatMs(best[pid]), formatMs(bestLap[pid]))
 		}
 		metric := unit
 		ranks = append(ranks, gfpv.Rank{PilotID: p.ID, Position: int64(len(ranks) + 1), Metric: &metric})
